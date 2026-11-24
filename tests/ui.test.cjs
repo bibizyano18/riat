@@ -7,16 +7,18 @@ const dom=new JSDOM('<div id="root"></div>',{url:'http://localhost:3000'});
 Object.assign(global,{window:dom.window,document:dom.window.document,HTMLElement:dom.window.HTMLElement,Event:dom.window.Event,FormData:dom.window.FormData,IS_REACT_ACT_ENVIRONMENT:true});
 Object.defineProperty(global,'navigator',{value:dom.window.navigator,configurable:true});
 dom.window.HTMLDialogElement.prototype.showModal=function(){this.open=true};dom.window.HTMLDialogElement.prototype.close=function(){this.open=false};dom.window.confirm=()=>true;
-const compiled=path.resolve('tests/.page.test.cjs');fs.writeFileSync(compiled,ts.transpileModule(fs.readFileSync('app/page.tsx','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX,esModuleInterop:true}}).outputText);
+// Загружаем страницу вместе со всеми её модулями: транспилируем .ts/.tsx по требованию,
+// CSS-модули подменяем прокси с именами классов.
 const load=Module._load;Module._load=function(name,parent,isMain){if(name.endsWith('.module.css'))return {__esModule:true,default:new Proxy({},{get:(_,k)=>String(k)})};return load.call(this,name,parent,isMain)};
-const React=require('react'),{act}=React,{createRoot}=require('react-dom/client');const Home=require(compiled).default;
+for(const ext of ['.ts','.tsx'])require.extensions[ext]=(module,filename)=>{const source=fs.readFileSync(filename,'utf8');module._compile(ts.transpileModule(source,{fileName:filename,compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX,esModuleInterop:true}}).outputText,filename)};
+const React=require('react'),{act}=React,{createRoot}=require('react-dom/client');const Home=require('../app/page.tsx').default;
 let cookie='',root,db;
 const pause=()=>new Promise(r=>setTimeout(r,15));
 async function settle(fn){await act(async()=>{await fn();await pause()})}
 async function change(el,value){assert(el);const proto=el.tagName==='SELECT'?dom.window.HTMLSelectElement.prototype:dom.window.HTMLInputElement.prototype;Object.getOwnPropertyDescriptor(proto,'value').set.call(el,value);await settle(()=>el.dispatchEvent(new dom.window.Event(el.tagName==='SELECT'?'change':'input',{bubbles:true})))}
 async function click(text){const b=[...document.querySelectorAll('button')].find(b=>b.textContent===text);assert(b,'button '+text);assert(!b.disabled,'enabled '+text);await settle(()=>b.click())}
 async function submit(){await settle(()=>document.querySelector('form').dispatchEvent(new dom.window.Event('submit',{bubbles:true,cancelable:true})))}
-after(async()=>{if(root)await act(()=>root.unmount());if(db)db.close();dom.window.close();fs.rmSync(compiled,{force:true});fs.rmSync(dir,{recursive:true,force:true})});
+after(async()=>{if(root)await act(()=>root.unmount());if(db)db.close();dom.window.close();fs.rmSync(dir,{recursive:true,force:true})});
 test('React UI uses real route handlers and persists changes after remount',async()=>{
  const routes=await import('../app/api/[...path]/route.ts');db=(await import('../lib/db.ts')).db();
  global.fetch=async(url,options={})=>{const method=options.method||'GET',req=new Request('http://localhost:3000'+url,{method,headers:{...options.headers,cookie,Origin:'http://localhost:3000'},body:options.body});const res=await routes.GET(req);if(res.headers.has('set-cookie'))cookie=res.headers.get('set-cookie').split(';')[0];return res};
