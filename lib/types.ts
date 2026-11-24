@@ -1,0 +1,11 @@
+export type Role='client'|'manager'|'admin';
+export type Permission='finance'|'logistics'|'analytics'|'export'|'import';
+export type Status='draft'|'accepted'|'ready'|'shipped'|'delivered'|'cancelled';
+export type Payment='pending'|'confirmed'|'unknown'|'failed';
+export type Client={id:number;name:string;email:string;phone:string};
+export type Product={id:number;sku:string;name:string;unit:string;price:number;archived:boolean};
+export type Item={product:number;name:string;qty:number;price:number};
+export type Order={id:number;client:number;status:Status;currency:'RUB';date:string;address:string;items:Item[];pay:Payment;stock:boolean;events:string[];version:number};
+export type User={id:number;login:string;role:Role;clientId:number|null;permissions:Record<Permission,boolean>};
+export type State={user:User;clients:Client[];products:Product[];orders:Order[];permissions:Record<Permission,boolean>;logs:string[]};
+export type Report={from:string;to:string;at:string;rows:string[][];sum:number};

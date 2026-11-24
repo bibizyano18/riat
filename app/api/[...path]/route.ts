@@ -1,0 +1,30 @@
+import { authenticate, login, sessionCookie, clearCookie } from '../../../lib/auth';
+import * as repo from '../../../lib/repository';
+import * as service from '../../../lib/service';
+export const runtime='nodejs';
+export const dynamic='force-dynamic';
+function json(value:unknown,status=200,headers:Record<string,string>={}){return Response.json(value,{status,headers:{'Cache-Control':'no-store',...headers}})}
+async function body(req:Request){const raw=await req.text();service.ensure(raw.length<=200_000,413,'Размер запроса превышен.');try{return JSON.parse(raw)}catch{throw new service.AppError(400,'Некорректный JSON.')}}
+async function handle(req:Request){try{
+ const url=new URL(req.url),path=url.pathname.replace(/^\/api\//,'').split('/'),method=req.method;
+ if(method!=='GET'){const origin=req.headers.get('origin');service.ensure(!origin||origin===url.origin,403,'Запрос с другого сайта отклонён.');service.ensure((req.headers.get('content-type')||'').startsWith('application/json'),415,'Ожидается application/json.');}
+ if(path[0]==='auth'&&path[1]==='login'&&method==='POST'){const user=login(await body(req));return json({user},200,{'Set-Cookie':sessionCookie(user)})}
+ if(path[0]==='auth'&&path[1]==='logout'&&method==='POST')return json({ok:true},200,{'Set-Cookie':clearCookie()});
+ const user=authenticate(req);
+ if(path[0]==='state'&&method==='GET')return json(repo.state(user));
+ if(path[0]==='orders'&&path.length===1&&method==='POST')return json(service.saveOrder(user,await body(req)),201);
+ const id=Number(path[1]);
+ if(['orders','products'].includes(path[0])&&path.length>1)service.ensure(Number.isSafeInteger(id)&&id>0,400,'Некорректный идентификатор.');
+ if(path[0]==='orders'&&path.length===2&&method==='PUT')return json(service.saveOrder(user,await body(req),id));
+ if(path[0]==='orders'&&path[2]==='actions'&&method==='POST')return json(service.orderAction(user,id,await body(req)));
+ if(path[0]==='orders'&&path[2]==='document'&&method==='POST')return json(service.documentSnapshot(user,id));
+ if(path[0]==='clients'&&method==='POST')return json(service.addClient(user,await body(req)),201);
+ if(path[0]==='products'&&path.length===1&&method==='POST')return json(service.addProduct(user,await body(req)),201);
+ if(path[0]==='products'&&path.length===2&&method==='PATCH')return json(service.archiveProduct(user,id,await body(req)));
+ if(path[0]==='permissions'&&method==='PUT')return json(service.permissions(user,await body(req)));
+ if(path[0]==='exports'&&method==='POST'){service.ensure(service.allowed(user,'export'),403,'Нет права на экспорт.');repo.audit(user,'report',null,'Экспорт снимка отчёта');return json({ok:true});}
+ if(path[0]==='imports'&&method==='POST')return json(service.importOrders(user,await body(req)));
+ if(path[0]==='reports'&&method==='GET')return json(service.report(user,url.searchParams.get('from')||'',url.searchParams.get('to')||''));
+ return json({error:'Маршрут не найден.'},404);
+ }catch(error){if(error instanceof service.AppError)return json({error:error.message},error.status);console.error(error);return json({error:'Внутренняя ошибка сервера. Изменения не подтверждены.'},500)}}
+export const GET=handle,POST=handle,PUT=handle,PATCH=handle;

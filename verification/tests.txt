@@ -1,0 +1,29 @@
+npm warn Unknown env config "http-proxy". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> ordertrack-lab7@1.0.0 test
+> node --import tsx --test tests/*.test.ts tests/*.test.cjs
+
+▶ API, persistent data and server-side business rules
+  ✔ 401 before login; invalid password rejected (202.149963ms)
+  ✔ 12 related tables and foreign keys enabled (0.43759ms)
+  ✔ server creates order; ignores browser price (3.255325ms)
+  ✔ invalid item cannot leave partial order (1.869891ms)
+  ✔ stale version rejected; unpaid shipment rejected (5.195008ms)
+  ✔ unknown payment blocks retries and modification (3.634652ms)
+  ✔ ready paid order ships only once; cannot cancel after shipment (4.071662ms)
+  ✔ import atomic and idempotent across requests (2.66631ms)
+  ✔ document snapshot stable; event, notification and audit saved (2.056405ms)
+  ✔ client sees own orders only; role forging does not grant admin (38.989892ms)
+  ✔ manager permissions enforced on API (75.984369ms)
+  ✔ second process reads the same SQLite file (106.627873ms)
+  ✔ cross-site mutation is rejected (0.67044ms)
+✔ API, persistent data and server-side business rules (505.406976ms)
+✔ React UI uses real route handlers and persists changes after remount (793.787212ms)
+ℹ tests 15
+ℹ suites 0
+ℹ pass 15
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 2140.619852
