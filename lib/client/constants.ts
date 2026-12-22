@@ -41,4 +41,4 @@ export const navigation: { view: View; title: string }[] = [
 ];
 
 export const helpText =
-  "Выберите раздел в меню. Поля со звёздочкой обязательны. Данные сохраняются в базе SQLite.";
+  "Выберите раздел в меню. Поля со звёздочкой обязательны. Данные сохраняются в PostgreSQL.";

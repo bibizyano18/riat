@@ -1,12 +1,11 @@
 import {test,after} from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtempSync,rmSync} from 'node:fs';
-import {tmpdir} from 'node:os';
-import {join} from 'node:path';
-import {spawnSync} from 'node:child_process';
-const dir=mkdtempSync(join(tmpdir(),'ordertrack-test-'));process.env.ORDERTRACK_DB=join(dir,'test.sqlite');
+import {Client} from 'pg';
+import {one as selectOne,pool} from '../lib/db';
+import {setupTestDatabase} from './setup-db';
+const dispose=await setupTestDatabase();
 const routes=await import('../app/api/[...path]/route');
-const {db,one}=await import('../lib/db');
+const one=<T extends Record<string,unknown>>(sql:string,...values:unknown[])=>selectOne<T>(pool(),sql,values);
 let cookie='';
 function rawRequest(path:string,method='GET',body?:unknown,withCookie=cookie){
   const req=new Request(`http://localhost:3000/api/${path}`,{method,headers:{'Content-Type':'application/json',cookie:withCookie,Origin:'http://localhost:3000'},body:body===undefined?undefined:JSON.stringify(body)});
@@ -16,18 +15,22 @@ async function request(path:string,method='GET',body?:unknown,withCookie=cookie)
  const res=await rawRequest(path,method,body,withCookie);const json=await res.json();return {res,json};
 }
 async function signIn(login:string){const {res}=await request('auth/login','POST',{login,password:'Demo123!'},'');assert.equal(res.status,200);cookie=res.headers.get('set-cookie')!.split(';')[0];}
-after(()=>{db().close();rmSync(dir,{recursive:true,force:true});});
+after(dispose);
 test('API, persistent data and server-side business rules',async(t)=>{
  let created:number,version:number;
  await t.test('401 before login; invalid password rejected',async()=>{assert.equal((await request('state')).res.status,401);assert.equal((await request('auth/login','POST',{login:'admin.demo',password:'wrong'})).res.status,401);});
  await signIn('admin.demo');
- await t.test('12 related tables and foreign keys enabled',()=>{assert.equal((one<{n:number}>("SELECT count(*) n FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")!).n,12);assert.equal(one<{foreign_keys:number}>('PRAGMA foreign_keys')!.foreign_keys,1);});
+ await t.test('12 related tables and two stored procedures',async()=>{
+  assert.equal((await one<{n:number}>('SELECT count(*)::int n FROM information_schema.tables WHERE table_schema=current_schema()'))?.n,12);
+  assert.equal((await one<{n:number}>("SELECT count(*)::int n FROM information_schema.routines WHERE routine_schema=current_schema() AND routine_type='PROCEDURE'"))?.n,2);
+  await assert.rejects(pool().query("INSERT INTO sales_order(client_id,status_code) VALUES(99999,'accepted')"),{code:'23503'});
+ });
  await t.test('server creates order; ignores browser price',async()=>{
   const {res,json}=await request('orders','POST',{client:1,address:'Учебный адрес',items:[{product:1,qty:2,price:0.01}]});assert.equal(res.status,201);assert.equal(json.items[0].price,420);created=json.id;version=json.version;
  });
  await t.test('invalid item cannot leave partial order',async()=>{
-  const before=one<{n:number}>('SELECT count(*) n FROM sales_order')!.n;
-  assert.equal((await request('orders','POST',{client:1,address:'Адрес',items:[{product:999,qty:2}]})).res.status,400);assert.equal(one<{n:number}>('SELECT count(*) n FROM sales_order')!.n,before);
+  const before=(await one<{n:number}>('SELECT count(*)::int n FROM sales_order'))!.n;
+  assert.equal((await request('orders','POST',{client:1,address:'Адрес',items:[{product:999,qty:2}]})).res.status,400);assert.equal((await one<{n:number}>('SELECT count(*)::int n FROM sales_order'))!.n,before);
  });
  await t.test('stale version rejected; unpaid shipment rejected',async()=>{
   assert.equal((await request(`orders/${created}`,'PUT',{client:1,address:'Другой адрес',items:[{product:1,qty:3}],version:0})).res.status,400);
@@ -42,20 +45,28 @@ test('API, persistent data and server-side business rules',async(t)=>{
  });
  await t.test('ready paid order ships only once; cannot cancel after shipment',async()=>{
   const state=await request('state');let o=state.json.orders.find((o:{id:number})=>o.id===1041);
-  const shipped=await request('orders/1041/actions','POST',{action:'ship',version:o.version,address:o.address});assert.equal(shipped.res.status,200);assert.equal(shipped.json.status,'shipped');
+  const payload={action:'ship',version:o.version,address:o.address};
+  const attempts=await Promise.all([request('orders/1041/actions','POST',payload),request('orders/1041/actions','POST',payload)]);
+  assert.deepEqual(attempts.map(result=>result.res.status).sort(),[200,409]);
+  const shipped=attempts.find(result=>result.res.status===200)!;
+  assert.equal(shipped.json.status,'shipped');
+  assert.equal((await one<{n:number}>('SELECT count(*)::int n FROM shipment WHERE order_id=1041'))?.n,1);
   assert.equal((await request('orders/1041/actions','POST',{action:'ship',version:shipped.json.version,address:o.address})).res.status,409);
   assert.equal((await request('orders/1041/actions','POST',{action:'cancel',version:shipped.json.version,reason:'Тест'})).res.status,409);
  });
  await t.test('import atomic and idempotent across requests',async()=>{
-  const rows=[{client_id:1,product_id:2,quantity:5}];const a=await request('imports','POST',{rows});assert.equal(a.res.status,200);assert.equal(a.json.count,1);
-  const b=await request('imports','POST',{rows});assert.equal(b.json.duplicate,true);
-  const count=one<{n:number}>('SELECT count(*) n FROM sales_order')!.n;
+  const rows=[{client_id:1,product_id:2,quantity:5}];
+  const results=await Promise.all([request('imports','POST',{rows}),request('imports','POST',{rows})]);
+  assert(results.every(result=>result.res.status===200));
+  assert.deepEqual(results.map(result=>result.json.count).sort(),[0,1]);
+  assert.equal(results[0].json.batch,results[1].json.batch);
+  const count=(await one<{n:number}>('SELECT count(*)::int n FROM sales_order'))!.n;
   assert.equal((await request('imports','POST',{rows:[{client_id:1,product_id:1,quantity:1},{client_id:1,product_id:9999,quantity:1}]})).res.status,400);
-  assert.equal(one<{n:number}>('SELECT count(*) n FROM sales_order')!.n,count);
+  assert.equal((await one<{n:number}>('SELECT count(*)::int n FROM sales_order'))!.n,count);
  });
   await t.test('document snapshot stable; event, notification and audit saved',async()=>{
   const a=await request(`orders/${created}/document`,'POST',{}),b=await request(`orders/${created}/document`,'POST',{});assert.equal(a.res.status,200);assert.equal(a.json.id,b.json.id);assert.equal(a.json.total,1260);
-  assert(one<{n:number}>('SELECT count(*) n FROM notification')!.n>0);assert(one<{n:number}>('SELECT count(*) n FROM audit_event')!.n>0);
+  assert((await one<{n:number}>('SELECT count(*)::int n FROM notification'))!.n>0);assert((await one<{n:number}>('SELECT count(*)::int n FROM audit_event'))!.n>0);
   });
   await t.test('directories, shipment triggers, PDF invoice and period report',async()=>{
    const client=await request('clients','POST',{name:'ООО «Маяк»',email:'mayak@example.test'});
@@ -81,7 +92,7 @@ test('API, persistent data and server-side business rules',async(t)=>{
    assert.deepEqual(edited.json.items,[{product:productId,name:'Картон',price:25.5,qty:2}]);
 
    const action=(operation:string,version:number,fields={})=>request(`orders/${orderId}/actions`,'POST',{action:operation,version,...fields});
-   assert.throws(()=>db().prepare("UPDATE sales_order SET status_code='delivered' WHERE id=?").run(orderId),/requires a registered shipment/);
+   await assert.rejects(pool().query("UPDATE sales_order SET status_code='delivered' WHERE id=$1",[orderId]),/зарегистрированной отгрузки/);
    assert.equal((await action('deliver',edited.json.version)).res.status,409);
    const paid=await action('pay',edited.json.version,{result:'confirmed'});
    assert.equal(paid.json.pay,'confirmed');
@@ -92,7 +103,7 @@ test('API, persistent data and server-side business rules',async(t)=>{
    assert.equal((await action('deliver',ready.json.version)).res.status,409);
    const delivered=await action('deliver',sent.json.version);
    assert.equal(delivered.json.status,'delivered');
-   assert.equal(one<{state:string}>('SELECT state FROM shipment WHERE order_id=?',orderId)?.state,'delivered');
+   assert.equal((await one<{state:string}>('SELECT state FROM shipment WHERE order_id=$1',orderId))?.state,'delivered');
    assert.match(delivered.json.events.at(-1),/Доставка подтверждена/);
    assert.equal((await action('deliver',delivered.json.version)).res.status,409);
 
@@ -130,8 +141,14 @@ test('API, persistent data and server-side business rules',async(t)=>{
   await signIn('manager.demo');assert.equal((await request('reports?from=2026-01-01&to=2027-01-01')).res.status,403);assert.equal((await request('imports','POST',{rows:[{client_id:1,product_id:1,quantity:1}]})).res.status,403);
   assert.equal((await request('exports','POST',{})).res.status,403);
  });
- await t.test('second process reads the same SQLite file',()=>{
-  const child=spawnSync(process.execPath,['--input-type=module','-e',`import {DatabaseSync} from 'node:sqlite';const d=new DatabaseSync(process.env.ORDERTRACK_DB);console.log(d.prepare('SELECT address FROM sales_order WHERE id=?').get(${created}).address);d.close();`],{encoding:'utf8',env:process.env});assert.equal(child.status,0,child.stderr);assert.equal(child.stdout.trim(),'Новый адрес');
+ await t.test('a separate PostgreSQL connection reads the saved order',async()=>{
+   const client=new Client({connectionString:process.env.DATABASE_URL});
+   await client.connect();
+   try {
+    assert.equal((await client.query('SELECT address FROM sales_order WHERE id=$1',[created])).rows[0].address,'Новый адрес');
+   } finally {
+    await client.end();
+   }
  });
   await t.test('cross-site mutation is rejected',async()=>{
    const req=new Request('http://localhost:3000/api/auth/login',{method:'POST',headers:{Origin:'https://outside.test','Content-Type':'application/json'},body:'{}'});assert.equal((await routes.POST(req)).status,403);

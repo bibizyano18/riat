@@ -2,7 +2,7 @@ import { join } from 'node:path';
 import PDFDocument from 'pdfkit';
 import type { invoiceSnapshot } from './service';
 
-type Invoice = ReturnType<typeof invoiceSnapshot>;
+type Invoice = Awaited<ReturnType<typeof invoiceSnapshot>>;
 const rubles = new Intl.NumberFormat('ru-RU', {
  style: 'currency',
  currency: 'RUB',

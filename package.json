@@ -7,6 +7,10 @@
     "build": "next build --webpack",
     "start": "next start",
     "typecheck": "tsc --noEmit",
+    "db:start": "bash scripts/postgres-local.sh start",
+    "db:stop": "bash scripts/postgres-local.sh stop",
+    "db:init": "node --env-file-if-exists=.env --env-file-if-exists=.env.local --import tsx scripts/init-db.ts",
+    "db:migrate-sqlite": "node --env-file-if-exists=.env --env-file-if-exists=.env.local --import tsx scripts/migrate-sqlite.ts",
     "test": "node --import tsx --test tests/*.test.ts tests/*.test.cjs"
   },
   "engines": {
@@ -16,12 +20,14 @@
     "dejavu-fonts-ttf": "^2.37.3",
     "next": "16.4.6",
     "pdfkit": "^0.21.0",
+    "pg": "^8.23.1",
     "react": "19.2.0",
     "react-dom": "19.2.0"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",
     "@types/pdfkit": "^0.17.7",
+    "@types/pg": "^8.23.1",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
     "jsdom": "^26.1.0",
