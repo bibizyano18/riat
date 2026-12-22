@@ -35,11 +35,18 @@ import type {
   View,
 } from "../lib/client/types";
 
+type OrderAction =
+  | { action: "ready" | "deliver" }
+  | { action: "pay"; result: Payment }
+  | { action: "ship"; address: string }
+  | { action: "cancel"; reason: string };
+
 function useOrderTrackValue() {
   // React хранит состояние форм; постоянные данные читаются через серверный API.
   const [role, setRole] = useState<Role | null>(null);
   const [loginRole, setLoginRole] = useState<Role>("manager");
   const [view, setView] = useState<View>("orders");
+  const [orderList, setOrderList] = useState<"orders" | "manager">("orders");
   const [clients, setClients] = useState<Client[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
   const [orders, setOrders] = useState<Order[]>([]);
@@ -134,32 +141,34 @@ function useOrderTrackValue() {
   function showDocument() {
     if (!current) return;
     void perform(async () => {
-      setDocumentData(await api(`orders/${current.id}/document`, "POST", {}));
+      setDocumentData(await api(`orders/${current.id}/invoice`, "POST", {}));
       setModal("document");
     });
   }
 
-  function createClient(e: FormEvent<HTMLFormElement>) {
+  function saveClient(e: FormEvent<HTMLFormElement>, id: number | undefined, onSaved: () => void) {
     e.preventDefault();
     const form = e.currentTarget;
     const data = new FormData(form);
     void perform(async () => {
-      await api("clients", "POST", Object.fromEntries(data));
+      await api(id === undefined ? "clients" : `clients/${id}`, id === undefined ? "POST" : "PUT", Object.fromEntries(data));
       form.reset();
+      onSaved();
     });
   }
 
-  function createProduct(e: FormEvent<HTMLFormElement>) {
+  function saveProduct(e: FormEvent<HTMLFormElement>, id: number | undefined, onSaved: () => void) {
     e.preventDefault();
     const form = e.currentTarget;
     const data = new FormData(form);
     void perform(async () => {
-      await api("products", "POST", {
+      await api(id === undefined ? "products" : `products/${id}`, id === undefined ? "POST" : "PUT", {
         name: data.get("name"),
         unit: data.get("unit"),
         price: Number(data.get("price")),
       });
       form.reset();
+      onSaved();
     });
   }
 
@@ -198,24 +207,23 @@ function useOrderTrackValue() {
       items: p ? [{ product: p.id, name: p.name, qty: 1, price: p.price }] : [],
     });
     setFormError("");
+    setOrderList("orders");
     setView("editor");
   }
 
-  function openOrder(id: number) {
+  function openOrder(id: number, list: "orders" | "manager" = "orders") {
     setCurrentId(id);
+    setOrderList(list);
     setView("detail");
   }
 
-  function updateCurrent(update: Partial<Order>, event: string) {
+  function updateCurrent(action: OrderAction) {
     if (!current) return;
-    let data: Record<string, unknown> = { version: current.version };
-    if (update.pay) data = { ...data, action: "pay", result: update.pay };
-    else if (update.status === "shipped") data = { ...data, action: "ship", address: update.address };
-    else if (update.status === "cancelled")
-      data = { ...data, action: "cancel", reason: event.replace(/^отмена: /, "") };
-    else data = { ...data, action: "ready" };
     void perform(async () => {
-      await api(`orders/${current.id}/actions`, "POST", data);
+      await api(`orders/${current.id}/actions`, "POST", { ...action, version: current.version });
+      if (action.action === "cancel" && current.pay === "confirmed") {
+        setMessage("Заказ отменён. Возврат требует отдельного решения.");
+      }
       setModal(null);
     });
   }
@@ -224,6 +232,7 @@ function useOrderTrackValue() {
     if (!current || !canEditOrder(current)) return;
     setDraft({
       editing: current.id,
+      version: current.version,
       client: current.client,
       address: current.address,
       items: current.items.map((i) => ({ ...i })),
@@ -260,9 +269,9 @@ function useOrderTrackValue() {
       const saved = await api<Order>(
         old ? `orders/${old.id}` : "orders",
         old ? "PUT" : "POST",
-        { client: draft.client, address: draft.address, items: draft.items, version: old?.version },
+        { client: draft.client, address: draft.address, items: draft.items, version: draft.version },
       );
-      openOrder(saved.id);
+      openOrder(saved.id, old ? orderList : "orders");
       setFormError("");
     });
   }
@@ -274,9 +283,15 @@ function useOrderTrackValue() {
     }));
   }
 
+  function draftProduct(p: Product) {
+    const saved = visibleOrders.find((order) => order.id === draft.editing);
+    const prior = saved?.items.find((item) => item.product === p.id);
+    return { product: p.id, name: prior?.name ?? p.name, price: prior?.price ?? p.price };
+  }
+
   function addItem() {
     const p = products.find((p) => !p.archived);
-    if (p) setDraft((d) => ({ ...d, items: [...d.items, { product: p.id, name: p.name, qty: 1, price: p.price }] }));
+    if (p) setDraft((d) => ({ ...d, items: [...d.items, { ...draftProduct(p), qty: 1 }] }));
   }
 
   async function checkImport() {
@@ -373,6 +388,7 @@ function useOrderTrackValue() {
     loginRole,
     setLoginRole,
     view,
+    orderList,
     clients,
     products,
     orders,
@@ -418,8 +434,8 @@ function useOrderTrackValue() {
     signIn,
     signOut,
     showDocument,
-    createClient,
-    createProduct,
+    saveClient,
+    saveProduct,
     archiveProduct,
     savePermissions,
     navigate,
@@ -429,6 +445,7 @@ function useOrderTrackValue() {
     saveOrder,
     updateCurrent,
     changeItem,
+    draftProduct,
     addItem,
     checkImport,
     confirmImport,

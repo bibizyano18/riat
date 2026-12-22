@@ -22,6 +22,8 @@ export function canNavigate(
   permissions: Record<Permission, boolean>,
   view: View,
 ) {
+  if (view === "manager") return role === "manager";
+
   return (
     role === "admin" ||
     (role === "manager" &&

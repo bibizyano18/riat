@@ -49,3 +49,20 @@ CREATE INDEX IF NOT EXISTS orders_status_date ON sales_order(status_code,created
 CREATE INDEX IF NOT EXISTS events_order ON order_event(order_id,occurred_at);
 CREATE INDEX IF NOT EXISTS payments_order ON payment(order_id,occurred_at);
 CREATE INDEX IF NOT EXISTS audit_time ON audit_event(occurred_at);
+
+CREATE TRIGGER IF NOT EXISTS order_delivery_guard
+ BEFORE UPDATE OF status_code ON sales_order
+ WHEN NEW.status_code = 'delivered' AND OLD.status_code <> 'delivered'
+  AND (OLD.status_code <> 'shipped' OR NOT EXISTS (
+   SELECT 1 FROM shipment WHERE order_id = OLD.id AND state = 'shipped'
+  ))
+ BEGIN
+  SELECT RAISE(ABORT, 'Delivery requires a registered shipment');
+ END;
+
+CREATE TRIGGER IF NOT EXISTS order_delivery_sync
+ AFTER UPDATE OF status_code ON sales_order
+ WHEN OLD.status_code = 'shipped' AND NEW.status_code = 'delivered'
+ BEGIN
+  UPDATE shipment SET state = 'delivered' WHERE order_id = NEW.id;
+ END;

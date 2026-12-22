@@ -16,7 +16,7 @@ export default function ModalHost() {
           ? `F07 · Оплата OT-${current.id}`
           : modal === "shipment"
             ? `F08 · Отгрузка OT-${current.id}`
-            : `F11 · Документ OT-${current.id}`
+            : `F11 · Счёт на оплату OT-${current.id}`
       }
       onClose={() => setModal(null)}
     >

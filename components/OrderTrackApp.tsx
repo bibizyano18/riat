@@ -10,6 +10,7 @@ import AdminView from "./views/AdminView";
 import CatalogView from "./views/CatalogView";
 import ClientsView from "./views/ClientsView";
 import LoginView from "./views/LoginView";
+import ManagerView from "./views/ManagerView";
 import OrderDetailView from "./views/OrderDetailView";
 import OrderEditorView from "./views/OrderEditorView";
 import OrdersView from "./views/OrdersView";
@@ -25,6 +26,8 @@ export default function OrderTrackApp() {
     switch (view) {
       case "orders":
         return <OrdersView />;
+      case "manager":
+        return navAllowed("manager") ? <ManagerView /> : <p>Раздел недоступен для текущей роли.</p>;
       case "editor":
         return <OrderEditorView />;
       case "detail":

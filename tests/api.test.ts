@@ -8,9 +8,12 @@ const dir=mkdtempSync(join(tmpdir(),'ordertrack-test-'));process.env.ORDERTRACK_
 const routes=await import('../app/api/[...path]/route');
 const {db,one}=await import('../lib/db');
 let cookie='';
+function rawRequest(path:string,method='GET',body?:unknown,withCookie=cookie){
+  const req=new Request(`http://localhost:3000/api/${path}`,{method,headers:{'Content-Type':'application/json',cookie:withCookie,Origin:'http://localhost:3000'},body:body===undefined?undefined:JSON.stringify(body)});
+ return routes.GET(req);
+}
 async function request(path:string,method='GET',body?:unknown,withCookie=cookie){
- const req=new Request(`http://localhost:3000/api/${path}`,{method,headers:{'Content-Type':'application/json',cookie:withCookie,Origin:'http://localhost:3000'},body:body===undefined?undefined:JSON.stringify(body)});
- const res=await routes.GET(req);const json=await res.json();return {res,json};
+ const res=await rawRequest(path,method,body,withCookie);const json=await res.json();return {res,json};
 }
 async function signIn(login:string){const {res}=await request('auth/login','POST',{login,password:'Demo123!'},'');assert.equal(res.status,200);cookie=res.headers.get('set-cookie')!.split(';')[0];}
 after(()=>{db().close();rmSync(dir,{recursive:true,force:true});});
@@ -50,10 +53,74 @@ test('API, persistent data and server-side business rules',async(t)=>{
   assert.equal((await request('imports','POST',{rows:[{client_id:1,product_id:1,quantity:1},{client_id:1,product_id:9999,quantity:1}]})).res.status,400);
   assert.equal(one<{n:number}>('SELECT count(*) n FROM sales_order')!.n,count);
  });
- await t.test('document snapshot stable; event, notification and audit saved',async()=>{
+  await t.test('document snapshot stable; event, notification and audit saved',async()=>{
   const a=await request(`orders/${created}/document`,'POST',{}),b=await request(`orders/${created}/document`,'POST',{});assert.equal(a.res.status,200);assert.equal(a.json.id,b.json.id);assert.equal(a.json.total,1260);
   assert(one<{n:number}>('SELECT count(*) n FROM notification')!.n>0);assert(one<{n:number}>('SELECT count(*) n FROM audit_event')!.n>0);
- });
+  });
+  await t.test('directories, shipment triggers, PDF invoice and period report',async()=>{
+   const client=await request('clients','POST',{name:'ООО «Маяк»',email:'mayak@example.test'});
+   const clientId=client.json.id;
+   assert.equal(client.res.status,201);
+   const customer=await request(`clients/${clientId}`,'PUT',{name:'ООО «Маяк Север»',email:'mayak@example.test',phone:'123'});
+   assert.equal(customer.json.phone,'123');
+
+   const product=await request('products','POST',{name:'Картон',unit:'лист',price:25.5});
+   const productId=product.json;
+   assert.equal(product.res.status,201);
+   const order=await request('orders','POST',{client:clientId,address:'Учебный адрес',items:[{product:productId,qty:2}]});
+   const orderId=order.json.id;
+   assert.equal(order.res.status,201);
+   assert.equal((await request(`products/${productId}`,'PUT',{name:'Картон плотный',unit:'уп.',price:32})).res.status,200);
+   const editedProduct=(await request('state')).json.products.find((p:{id:number})=>p.id===productId);
+   assert.deepEqual([editedProduct.name,editedProduct.unit,editedProduct.price],['Картон плотный','уп.',32]);
+   assert.equal((await request(`products/${productId}`,'PATCH',{archived:true})).res.status,200);
+   const item={product:productId,qty:2};
+   assert.equal((await request('orders','POST',{client:clientId,address:'Адрес',items:[item]})).res.status,400);
+   assert.equal((await request(`orders/${orderId}`,'PUT',{client:clientId,address:'Адрес',items:[item,item],version:order.json.version})).res.status,400);
+   const edited=await request(`orders/${orderId}`,'PUT',{client:clientId,address:'Адрес',items:[item],version:order.json.version});
+   assert.deepEqual(edited.json.items,[{product:productId,name:'Картон',price:25.5,qty:2}]);
+
+   const action=(operation:string,version:number,fields={})=>request(`orders/${orderId}/actions`,'POST',{action:operation,version,...fields});
+   assert.throws(()=>db().prepare("UPDATE sales_order SET status_code='delivered' WHERE id=?").run(orderId),/requires a registered shipment/);
+   assert.equal((await action('deliver',edited.json.version)).res.status,409);
+   const paid=await action('pay',edited.json.version,{result:'confirmed'});
+   assert.equal(paid.json.pay,'confirmed');
+   const ready=await action('ready',paid.json.version);
+   assert.equal(ready.json.status,'ready');
+   const sent=await action('ship',ready.json.version,{address:'Адрес'});
+   assert.equal(sent.json.status,'shipped');
+   assert.equal((await action('deliver',ready.json.version)).res.status,409);
+   const delivered=await action('deliver',sent.json.version);
+   assert.equal(delivered.json.status,'delivered');
+   assert.equal(one<{state:string}>('SELECT state FROM shipment WHERE order_id=?',orderId)?.state,'delivered');
+   assert.match(delivered.json.events.at(-1),/Доставка подтверждена/);
+   assert.equal((await action('deliver',delivered.json.version)).res.status,409);
+
+   const issued=await request(`orders/${orderId}/invoice`,'POST',{});
+   assert.equal(issued.res.status,200);
+   assert.equal(issued.json.total,51);
+   assert.equal(issued.json.client.name,'ООО «Маяк Север»');
+   assert.equal((await request(`orders/${orderId}/invoice`,'POST',{})).json.id,issued.json.id);
+   const invoicePath=`orders/${orderId}/invoice/${issued.json.id}`;
+   const pdf=await rawRequest(invoicePath);
+   assert.equal(pdf.status,200);
+   assert.equal(pdf.headers.get('content-type'),'application/pdf');
+   assert.match(pdf.headers.get('content-disposition')!,/^attachment;.*\.pdf"/);
+   const bytes=Buffer.from(await pdf.arrayBuffer());
+   assert.equal(bytes.subarray(0,5).toString(),'%PDF-');
+   assert.match(bytes.toString('latin1'),/\/FontFile2/);
+   assert.equal((await rawRequest(invoicePath,'GET',undefined,'')).status,401);
+   const report=await request(`reports?from=${order.json.date}&to=${order.json.date}`);
+   assert(report.json.rows.some((row:string[])=>row[0]===`OT-${orderId}`&&row[3]==='Доставлен'&&row[4]==='51.00'));
+   assert.equal((await request('exports','POST',{})).res.status,200);
+
+   const adminCookie=cookie;
+   await signIn('client.demo');
+   assert.equal((await rawRequest(invoicePath)).status,403);
+   assert.equal((await request(`clients/${clientId}`,'PUT',{name:'Новое имя',email:'mayak@example.test'})).res.status,403);
+   assert.equal((await request(`products/${productId}`,'PUT',{name:'Товар',unit:'шт.',price:1})).res.status,403);
+   cookie=adminCookie;
+  });
  await t.test('client sees own orders only; role forging does not grant admin',async()=>{
   await signIn('client.demo');const state=await request('state');assert(state.json.orders.every((o:{client:number})=>o.client===1));assert.equal(state.json.clients.length,1);
   assert.equal((await request('orders/1041/document','POST',{})).res.status,403);assert.equal((await request('products','POST',{name:'X',unit:'шт',price:1,role:'admin'})).res.status,403);
@@ -66,7 +133,13 @@ test('API, persistent data and server-side business rules',async(t)=>{
  await t.test('second process reads the same SQLite file',()=>{
   const child=spawnSync(process.execPath,['--input-type=module','-e',`import {DatabaseSync} from 'node:sqlite';const d=new DatabaseSync(process.env.ORDERTRACK_DB);console.log(d.prepare('SELECT address FROM sales_order WHERE id=?').get(${created}).address);d.close();`],{encoding:'utf8',env:process.env});assert.equal(child.status,0,child.stderr);assert.equal(child.stdout.trim(),'Новый адрес');
  });
- await t.test('cross-site mutation is rejected',async()=>{
-  const req=new Request('http://localhost:3000/api/auth/login',{method:'POST',headers:{Origin:'https://outside.test','Content-Type':'application/json'},body:'{}'});assert.equal((await routes.POST(req)).status,403);
- });
+  await t.test('cross-site mutation is rejected',async()=>{
+   const req=new Request('http://localhost:3000/api/auth/login',{method:'POST',headers:{Origin:'https://outside.test','Content-Type':'application/json'},body:'{}'});assert.equal((await routes.POST(req)).status,403);
+   const loopback=new Request('http://localhost:3000/api/auth/login',{
+    method:'POST',
+    headers:{Host:'127.0.0.1:3000',Origin:'http://127.0.0.1:3000','Content-Type':'application/json'},
+    body:JSON.stringify({login:'manager.demo',password:'Demo123!'}),
+   });
+   assert.equal((await routes.POST(loopback)).status,200);
+  });
 });

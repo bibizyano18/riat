@@ -16,7 +16,7 @@ let cookie='',root,db;
 const pause=()=>new Promise(r=>setTimeout(r,15));
 async function settle(fn){await act(async()=>{await fn();await pause()})}
 async function change(el,value){assert(el);const proto=el.tagName==='SELECT'?dom.window.HTMLSelectElement.prototype:dom.window.HTMLInputElement.prototype;Object.getOwnPropertyDescriptor(proto,'value').set.call(el,value);await settle(()=>el.dispatchEvent(new dom.window.Event(el.tagName==='SELECT'?'change':'input',{bubbles:true})))}
-async function click(text){const b=[...document.querySelectorAll('button')].find(b=>b.textContent===text);assert(b,'button '+text);assert(!b.disabled,'enabled '+text);await settle(()=>b.click())}
+async function click(text,scope=document){const b=[...scope.querySelectorAll('button')].find(b=>b.textContent===text);assert(b,'button '+text);assert(!b.disabled,'enabled '+text);await settle(()=>b.click())}
 async function submit(){await settle(()=>document.querySelector('form').dispatchEvent(new dom.window.Event('submit',{bubbles:true,cancelable:true})))}
 after(async()=>{if(root)await act(()=>root.unmount());if(db)db.close();dom.window.close();fs.rmSync(dir,{recursive:true,force:true})});
 test('React UI uses real route handlers and persists changes after remount',async()=>{
@@ -25,14 +25,32 @@ test('React UI uses real route handlers and persists changes after remount',asyn
  root=createRoot(document.getElementById('root'));await settle(()=>root.render(React.createElement(Home)));
  assert.equal(document.querySelector('h1').textContent,'Вход в OrderTrack');
  await change(document.querySelector('select'),'admin');await submit();assert.equal(document.querySelectorAll('aside button').length,5);
- await click('Клиенты');await change(document.querySelector('input[name="name"]'),'Проверка клиента');await change(document.querySelector('input[name="email"]'),'new@example.test');await submit();assert(document.querySelector('table').textContent.includes('Проверка клиента'));
- await click('Каталог товаров');await change(document.querySelector('input[name="name"]'),'Проверка товара');await change(document.querySelector('input[name="price"]'),'25.50');await submit();assert(document.querySelector('table').textContent.includes('Проверка товара'));
+  await click('Клиенты');await change(document.querySelector('input[name="name"]'),'Проверка клиента');await change(document.querySelector('input[name="email"]'),'new@example.test');await submit();assert(document.querySelector('table').textContent.includes('Проверка клиента'));
+  await change(document.querySelector('input[type="search"]'),'NEW@EXAMPLE');assert.equal(document.querySelectorAll('tbody tr').length,1);
+  await click('Редактировать');await change(document.querySelector('input[name="name"]'),'Клиент после правки');await submit();assert.match(document.querySelector('table').textContent,/Клиент после правки/);
+  await click('Каталог товаров');await change(document.querySelector('input[name="name"]'),'Проверка товара');await change(document.querySelector('input[name="price"]'),'25.50');await submit();assert(document.querySelector('table').textContent.includes('Проверка товара'));
+  await change(document.querySelector('input[type="search"]'),'проверка товара');assert.equal(document.querySelectorAll('tbody tr').length,1);
+  await click('Редактировать');await change(document.querySelector('input[name="unit"]'),'лист');await submit();assert.match(document.querySelector('table').textContent,/лист/);
  await click('Заказы');
 
  await click('+ Новый заказ');await change(document.querySelector('input[placeholder="Город, улица, дом"]'),'Проверка React и SQLite');await submit();assert(document.querySelector('h1').textContent.startsWith('Заказ OT-'));const heading=document.querySelector('h1').textContent;
  await act(()=>root.unmount());root=createRoot(document.getElementById('root'));await settle(()=>root.render(React.createElement(Home)));assert(document.body.textContent.includes('Заказы'));
  await click('Открыть');assert.equal(document.querySelector('h1').textContent,heading);assert(document.body.textContent.includes('Проверка React и SQLite'));
- await click('Открыть макет документа');assert(document.querySelector('dialog').textContent.includes('Документ №'));await click('Закрыть');
+  await click('Открыть счёт на оплату');assert.match(document.querySelector('dialog').textContent,/Счёт №/);assert.match(document.querySelector('a[download]').getAttribute('href'),/\/invoice\/\d+$/);await click('Закрыть');
  await click('Отчёты');await submit();assert(document.body.textContent.includes('Итого RUB'));
- await click('Выйти');assert.equal(document.querySelector('h1').textContent,'Вход в OrderTrack');await change(document.querySelector('select'),'client');await submit();assert.equal(document.querySelectorAll('aside button').length,2);assert(!document.querySelector('main').textContent.includes('ИП Соколова'));
+  await click('Выйти');assert.equal(document.querySelector('h1').textContent,'Вход в OrderTrack');await change(document.querySelector('select'),'client');await submit();assert.equal(document.querySelectorAll('aside button').length,2);assert(!document.querySelector('main').textContent.includes('ИП Соколова'));
+  await click('Выйти');await change(document.querySelector('select'),'manager');await submit();
+  await click('Рабочее место менеджера');
+  function queue(title){return [...document.querySelectorAll('section')].find(section=>section.querySelector('h2')?.textContent.startsWith(title));}
+  const targetRow=(title)=>[...queue(title).querySelectorAll('tbody tr')].find(row=>row.cells[0].textContent===heading.replace('Заказ ',''));
+  assert(queue('Готовы к отгрузке').textContent.includes('OT-1041'));
+  await click('Открыть',targetRow('Ожидают оплаты'));assert.equal(document.querySelector('h1').textContent,heading);
+  await click('Оплата');await click('Смоделировать ответ');
+  await click('Проверить готовность');await click('К списку');
+  assert(!targetRow('Ожидают оплаты'));
+  await click('Открыть',targetRow('Готовы к отгрузке'));
+  await click('Отгрузка');await click('Подтвердить в макете');
+  await click('К списку');await click('Открыть',targetRow('В доставке'));
+  await click('Отметить доставку');assert(document.querySelector('main').textContent.includes('Доставлен'));
+  await click('К списку');assert(!targetRow('В доставке'));
 });

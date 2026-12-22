@@ -25,6 +25,7 @@ export type {
 
 export type View =
   | "orders"
+  | "manager"
   | "editor"
   | "detail"
   | "clients"
@@ -34,6 +35,7 @@ export type View =
 
 export type Draft = {
   editing: number | null;
+  version?: number;
   client: number;
   address: string;
   items: Item[];

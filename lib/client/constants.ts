@@ -33,6 +33,7 @@ export const permissionNames: Record<Permission, string> = {
 
 export const navigation: { view: View; title: string }[] = [
   { view: "orders", title: "Заказы" },
+  { view: "manager", title: "Рабочее место менеджера" },
   { view: "clients", title: "Клиенты" },
   { view: "catalog", title: "Каталог товаров" },
   { view: "reports", title: "Отчёты" },

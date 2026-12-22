@@ -17,6 +17,7 @@ export default function OrderEditorView() {
     formError,
     saveOrder,
     changeItem,
+    draftProduct,
     addItem,
     navigate,
   } = useOrderTrack();
@@ -63,10 +64,11 @@ export default function OrderEditorView() {
                 value={item.product}
                 onChange={(e) => {
                   const p = products.find((p) => p.id === +e.target.value);
-                  if (p) changeItem(index, { product: p.id, name: p.name, price: p.price });
+                  if (p) changeItem(index, draftProduct(p));
                 }}
               >
-                {products.filter((p) => !p.archived || p.id === item.product).map((p) => (
+                <option value={item.product}>{item.name}</option>
+                {products.filter((p) => !p.archived && p.id !== item.product).map((p) => (
                   <option key={p.id} value={p.id}>{p.name}</option>
                 ))}
               </select>,
@@ -74,9 +76,9 @@ export default function OrderEditorView() {
                 aria-label={`Количество ${index + 1}`}
                 type="number"
                 required
-                min="0.001"
-                max="1000000"
-                step="0.001"
+                min="1"
+                max="10000"
+                step="1"
                 value={item.qty || ""}
                 onChange={(e) => changeItem(index, { qty: +e.target.value })}
               />,

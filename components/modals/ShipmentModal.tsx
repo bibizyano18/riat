@@ -1,7 +1,6 @@
 "use client";
 
 import { useOrderTrack } from "../../hooks/useOrderTrack";
-import { canCancel } from "../../lib/client/permissions";
 import styles from "../../app/page.module.css";
 import Notice from "../ui/Notice";
 
@@ -16,11 +15,11 @@ export default function ShipmentModal() {
           !allowed("logistics") ||
           current.pay !== "confirmed" ||
           !current.stock ||
-          !canCancel(current) ||
+          current.status !== "ready" ||
           !shippingAddress.trim()
         )
           return;
-        updateCurrent({ status: "shipped", address: shippingAddress.trim() }, "отгрузка подтверждена (имитация)");
+        updateCurrent({ action: "ship", address: shippingAddress.trim() });
         setModal(null);
       }}
     >

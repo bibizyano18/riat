@@ -10,15 +10,18 @@ export default function DocumentModal() {
   if (!documentData) return null;
   return (
     <>
-      <p>Документ № {documentData.id} · версия заказа {documentData.order.version}</p>
+      <p>Счёт № {documentData.id} · версия заказа {documentData.order.version}</p>
       <p>{documentData.client.name}</p>
       <Table
         headings={["Товар", "Количество", "Сумма"]}
         rows={documentData.order.items.map((i) => [i.name, i.qty, money(total([i]))])}
       />
       <p className={styles.totals}>Итого: {money(documentData.total)}</p>
-      <p className={styles.sub}>Предварительный просмотр. Не является счётом-фактурой или накладной.</p>
-      <button onClick={() => setModal(null)}>Закрыть</button>
+      <p className={styles.sub}>Учебный счёт. Реальная оплата по нему не производится.</p>
+      <div className={styles.actions}>
+        <a href={`/api/orders/${documentData.order.id}/invoice/${documentData.id}`} download>Скачать PDF</a>
+        <button onClick={() => setModal(null)}>Закрыть</button>
+      </div>
     </>
   );
 }

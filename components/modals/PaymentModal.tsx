@@ -1,7 +1,6 @@
 "use client";
 
 import { useOrderTrack } from "../../hooks/useOrderTrack";
-import { payNames } from "../../lib/client/constants";
 import { money, total } from "../../lib/client/format";
 import type { Payment } from "../../lib/client/types";
 import styles from "../../app/page.module.css";
@@ -32,7 +31,7 @@ export default function PaymentModal() {
               ["draft", "cancelled", "shipped", "delivered"].includes(current.status)
             )
               return;
-            updateCurrent({ pay: paymentResult }, `оплата: ${payNames[paymentResult]} (имитация)`);
+            updateCurrent({ action: "pay", result: paymentResult });
             setModal(null);
           }}
         >

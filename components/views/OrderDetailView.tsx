@@ -17,12 +17,12 @@ export default function OrderDetailView() {
     allowed,
     clientName,
     navigate,
+    orderList,
     editOrder,
     setPaymentResult,
     setModal,
     setShippingAddress,
     updateCurrent,
-    setMessage,
     showDocument,
   } = useOrderTrack();
 
@@ -36,14 +36,15 @@ export default function OrderDetailView() {
     allowed("logistics") &&
     current.pay === "confirmed" &&
     current.stock &&
-    !["draft", "shipped", "delivered", "cancelled"].includes(current.status);
+    current.status === "ready";
+  const canInvoice = !["draft", "cancelled"].includes(current.status);
 
   return (
     <>
       <PanelTitle
         title={`Заказ OT-${current.id}`}
         hint={`F04 · Карточка заказа · ${clientName(current.client)}`}
-        action={<button onClick={() => navigate("orders")}>К списку</button>}
+        action={<button onClick={() => navigate(orderList)}>К списку</button>}
       />
       <section className={styles.panel}>
         <div className={styles.summary}>
@@ -84,13 +85,14 @@ export default function OrderDetailView() {
           </button>
           {allowed("logistics") && (
             <button
-              disabled={["draft", "shipped", "delivered", "cancelled"].includes(current.status)}
-              onClick={() =>
-                updateCurrent({ stock: true, status: "ready" }, "готовность подтверждена (имитация)")
-              }
+              disabled={current.status !== "accepted"}
+              onClick={() => updateCurrent({ action: "ready" })}
             >
               Проверить готовность
             </button>
+          )}
+          {allowed("logistics") && current.status === "shipped" && (
+            <button onClick={() => updateCurrent({ action: "deliver" })}>Отметить доставку</button>
           )}
           <button
             className={styles.danger}
@@ -98,8 +100,7 @@ export default function OrderDetailView() {
             onClick={() => {
               const reason = window.prompt("Укажите причину отмены");
               if (reason?.trim()) {
-                updateCurrent({ status: "cancelled" }, `отмена: ${reason.trim()}`);
-                if (current.pay === "confirmed") setMessage("Возврат требует отдельного решения.");
+                updateCurrent({ action: "cancel", reason: reason.trim() });
               }
             }}
           >
@@ -125,8 +126,8 @@ export default function OrderDetailView() {
         </section>
         <section className={styles.panel}>
           <h2>Документы</h2>
-          <p className={styles.sub}>Предварительный просмотр данных заказа.</p>
-          <button onClick={showDocument}>Открыть макет документа</button>
+          <p className={styles.sub}>Учебный счёт на оплату в PDF для оформленного заказа.</p>
+          <button disabled={!canInvoice} onClick={showDocument}>Открыть счёт на оплату</button>
         </section>
       </div>
     </>
